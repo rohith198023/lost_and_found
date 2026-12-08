@@ -1,0 +1,646 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ==============================================================================
+// ENUMS
+// ==============================================================================
+
+enum UserRole {
+  USER
+  ADMIN
+}
+
+enum AccountStatus {
+  ACTIVE
+  SUSPENDED
+  FLAGGED
+  DELETED
+}
+
+enum TokenType {
+  EMAIL_VERIFICATION
+  PASSWORD_RESET
+}
+
+enum ContactPreference {
+  IN_APP
+  EMAIL
+  PHONE
+}
+
+enum ItemType {
+  LOST
+  FOUND
+}
+
+enum ItemStatus {
+  OPEN
+  MATCHED
+  VERIFICATION_PENDING
+  RECOVERED
+  CLOSED
+  FLAGGED
+  REMOVED
+}
+
+enum ItemVisibility {
+  PUBLIC
+  PRIVATE
+  ADMIN_ONLY
+}
+
+enum AttributeSource {
+  USER
+  AI_TEXT
+  AI_VISION
+}
+
+enum MatchTier {
+  STRONG
+  PROMISING
+  WEAK
+  BELOW_THRESHOLD
+}
+
+enum MatchStatus {
+  POTENTIAL
+  VERIFICATION_PENDING
+  VERIFICATION_IN_PROGRESS
+  CONFIRMED
+  DISMISSED
+  DISPUTED
+  RECOVERED
+}
+
+enum SignalType {
+  IMAGE
+  DESCRIPTION
+  ATTRIBUTE
+  LOCATION
+  TIME
+}
+
+enum VerificationStatus {
+  PENDING_QUESTIONS
+  AWAITING_ANSWERS
+  SUBMITTED
+  AI_RECOMMENDED_PASS
+  AI_RECOMMENDED_FAIL
+  ESCALATED
+  APPROVED
+  REJECTED
+}
+
+enum RecoveryStatus {
+  POTENTIAL_MATCH
+  VERIFICATION_PENDING
+  VERIFICATION_IN_PROGRESS
+  OWNERSHIP_CONFIRMED
+  HANDOVER_SCHEDULED
+  RECOVERY_COMPLETED
+  DISPUTED
+  CANCELLED
+}
+
+enum NotificationType {
+  POTENTIAL_MATCH
+  MATCH_UPDATED
+  VERIFICATION_REQUESTED
+  VERIFICATION_SUBMITTED
+  VERIFICATION_DECISION
+  RECOVERY_ACCEPTED
+  HANDOVER_SCHEDULED
+  RECOVERY_COMPLETED
+  DISPUTE_CREATED
+  SYSTEM_ALERT
+}
+
+enum ActorType {
+  USER
+  ADMIN
+  SYSTEM
+  AI_AGENT
+}
+
+enum ReportReason {
+  SUSPICIOUS_LISTING
+  SPAM
+  HARASSMENT
+  OWNERSHIP_DISPUTE
+  FRAUD
+  OTHER
+}
+
+enum ReportStatus {
+  OPEN
+  INVESTIGATING
+  RESOLVED
+  DISMISSED
+}
+
+enum JobType {
+  ANALYZE_ITEM
+  RUN_MATCHING
+  SEND_EMAIL
+}
+
+enum JobStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+// ==============================================================================
+// 1-5: AUTHENTICATION & USER ENTITIES
+// ==============================================================================
+
+model User {
+  id            String        @id @default(cuid())
+  email         String        @unique
+  emailVerified DateTime?
+  passwordHash  String?
+  name          String
+  role          UserRole      @default(USER)
+  status        AccountStatus @default(ACTIVE)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+  deletedAt     DateTime?
+
+  accounts             Account[]
+  sessions             Session[]
+  profile              UserProfile?
+  items                Item[]
+  claimantVerifications VerificationRequest[] @relation("ClaimantVerifications")
+  finderVerifications   VerificationRequest[] @relation("FinderVerifications")
+  reviewedVerifications VerificationRequest[] @relation("ReviewedVerifications")
+  verificationAnswers  VerificationAnswer[]
+  claimantRecoveries   Recovery[]            @relation("ClaimantRecoveries")
+  finderRecoveries     Recovery[]            @relation("FinderRecoveries")
+  messages             Message[]
+  notifications        Notification[]
+  auditLogs            AuditLog[]
+  reportsSubmitted     Report[]              @relation("ReportsSubmitted")
+  reportsTargeted      Report[]              @relation("ReportsTargeted")
+  reportsResolved      Report[]              @relation("ReportsResolved")
+
+  @@index([email])
+  @@index([role, status])
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refreshToken      String? @db.Text
+  accessToken       String? @db.Text
+  expiresAt         Int?
+  tokenType         String?
+  scope             String?
+  idToken           String? @db.Text
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  ipAddress    String?
+  userAgent    String?
+  createdAt    DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expires])
+}
+
+model VerificationToken {
+  id         String    @id @default(cuid())
+  identifier String
+  token      String    @unique
+  type       TokenType
+  expires    DateTime
+  createdAt  DateTime  @default(now())
+
+  @@unique([identifier, token])
+  @@index([identifier, type])
+}
+
+model UserProfile {
+  id                      String            @id @default(cuid())
+  userId                  String            @unique
+  avatarUrl               String?
+  phone                   String?
+  preferredContact        ContactPreference @default(IN_APP)
+  bio                     String?           @db.Text
+  city                    String?
+  notifyInApp             Boolean           @default(true)
+  notifyEmail             Boolean           @default(true)
+  notifyPush              Boolean           @default(false)
+  showApproximateLocation Boolean           @default(true)
+  updatedAt               DateTime          @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// ==============================================================================
+// 6-9, 21: ITEMS, CATEGORIES, IMAGES, ATTRIBUTES & LOCATIONS
+// ==============================================================================
+
+model ItemCategory {
+  id          String   @id @default(cuid())
+  slug        String   @unique
+  name        String
+  description String?
+  icon        String?
+  isActive    Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  items Item[]
+
+  @@index([isActive, sortOrder])
+}
+
+model Item {
+  id                      String            @id @default(cuid())
+  ownerId                 String
+  title                   String
+  description             String            @db.Text
+  privateDetails          String?           @db.Text
+  itemType                ItemType
+  categoryId              String
+  brand                   String?
+  model                   String?
+  color                   String?
+  distinguishingFeatures  String?           @db.Text
+  status                  ItemStatus        @default(OPEN)
+  eventAt                 DateTime
+  latitude                Float?
+  longitude               Float?
+  locationDescription     String
+  storageInfo             String?
+  rewardAmount            Float?
+  rewardCurrency          String?           @default("USD")
+  contactPreference       ContactPreference @default(IN_APP)
+  visibility              ItemVisibility    @default(PUBLIC)
+  embeddingJson           Json?
+  aiSummary               String?           @db.Text
+  aiAttributesJson        Json?
+  aiProcessedAt           DateTime?
+  isSeedData              Boolean           @default(false)
+  submissionKey           String?
+  submissionFingerprint   String?
+  createdAt               DateTime          @default(now())
+  updatedAt               DateTime          @updatedAt
+
+  owner      User            @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  category   ItemCategory    @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  images     ItemImage[]
+  attributes ItemAttribute[]
+  location   ItemLocation?
+
+  lostMatches        Match[]    @relation("LostItemMatches")
+  foundMatches       Match[]    @relation("FoundItemMatches")
+  lostRecoveries     Recovery[] @relation("LostItemRecoveries")
+  foundRecoveries    Recovery[] @relation("FoundItemRecoveries")
+  reports            Report[]   @relation("ReportedItems")
+
+  @@index([itemType, status, visibility])
+  @@index([categoryId, itemType, status])
+  @@index([ownerId, status])
+  @@index([eventAt])
+  @@index([createdAt])
+  @@unique([ownerId, submissionKey])
+}
+
+model ItemImage {
+  id              String   @id @default(cuid())
+  itemId          String
+  storageKey      String   @unique
+  url             String
+  mimeType        String
+  sizeBytes       Int
+  width           Int?
+  height          Int?
+  isPrimary       Boolean  @default(false)
+  aiVisualSummary String?  @db.Text
+  aiExtractedJson Json?
+  embeddingJson   Json?
+  createdAt       DateTime @default(now())
+
+  item Item @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  @@index([itemId])
+}
+
+model ItemAttribute {
+  id         String          @id @default(cuid())
+  itemId     String
+  key        String
+  value      String
+  confidence Float           @default(1.0)
+  source     AttributeSource @default(USER)
+  createdAt  DateTime        @default(now())
+
+  item Item @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  @@index([itemId, key])
+}
+
+model ItemLocation {
+  id               String   @id @default(cuid())
+  itemId           String   @unique
+  formattedAddress String
+  placeId          String?
+  city             String?
+  state            String?
+  country          String?
+  postalCode       String?
+  latitude         Float
+  longitude        Float
+  accuracyMeters   Int?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  item Item @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  @@index([latitude, longitude])
+  @@index([city, country])
+}
+
+// ==============================================================================
+// 10-11: MATCHING & EVIDENCE
+// ==============================================================================
+
+model Match {
+  id                    String      @id @default(cuid())
+  lostItemId            String
+  foundItemId           String
+  confidenceScore       Float
+  imageSimilarity       Float       @default(0)
+  descriptionSimilarity Float       @default(0)
+  attributeSimilarity   Float       @default(0)
+  locationSimilarity    Float       @default(0)
+  timeSimilarity        Float       @default(0)
+  algorithmVersion      String      @default("v1.0.0")
+  explanation           String      @db.Text
+  categoryTier          MatchTier
+  status                MatchStatus @default(POTENTIAL)
+  createdAt             DateTime    @default(now())
+  updatedAt             DateTime    @updatedAt
+
+  lostItem             Item                  @relation("LostItemMatches", fields: [lostItemId], references: [id], onDelete: Cascade)
+  foundItem            Item                  @relation("FoundItemMatches", fields: [foundItemId], references: [id], onDelete: Cascade)
+  evidences            MatchEvidence[]
+  verificationRequests VerificationRequest[]
+  recovery             Recovery?
+
+  @@unique([lostItemId, foundItemId])
+  @@index([lostItemId, confidenceScore])
+  @@index([foundItemId, confidenceScore])
+  @@index([status, confidenceScore])
+}
+
+model MatchEvidence {
+  id          String     @id @default(cuid())
+  matchId     String
+  signalType  SignalType
+  score       Float
+  weight      Float
+  summary     String     @db.Text
+  detailsJson Json?
+  createdAt   DateTime   @default(now())
+
+  match Match @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@index([matchId])
+}
+
+// ==============================================================================
+// 12-14: AGENTIC OWNERSHIP VERIFICATION
+// ==============================================================================
+
+model VerificationRequest {
+  id               String             @id @default(cuid())
+  matchId          String
+  claimantId       String
+  finderId         String
+  status           VerificationStatus @default(PENDING_QUESTIONS)
+  aiRecommendation String?
+  aiReasoning      String?            @db.Text
+  aiConfidence     Float?
+  reviewedById     String?
+  reviewNotes      String?            @db.Text
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+
+  match      Match                  @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  claimant   User                   @relation("ClaimantVerifications", fields: [claimantId], references: [id], onDelete: Cascade)
+  finder     User                   @relation("FinderVerifications", fields: [finderId], references: [id], onDelete: Cascade)
+  reviewedBy User?                  @relation("ReviewedVerifications", fields: [reviewedById], references: [id], onDelete: SetNull)
+  questions  VerificationQuestion[]
+  answers    VerificationAnswer[]
+
+  @@index([matchId])
+  @@index([claimantId, status])
+  @@index([finderId, status])
+}
+
+model VerificationQuestion {
+  id                    String   @id @default(cuid())
+  verificationRequestId String
+  questionText          String   @db.Text
+  category              String?
+  expectedHintPrivate   String?  @db.Text
+  orderIndex            Int      @default(0)
+  createdAt             DateTime @default(now())
+
+  verificationRequest VerificationRequest  @relation(fields: [verificationRequestId], references: [id], onDelete: Cascade)
+  answers             VerificationAnswer[]
+
+  @@index([verificationRequestId, orderIndex])
+}
+
+model VerificationAnswer {
+  id                    String   @id @default(cuid())
+  questionId            String
+  verificationRequestId String
+  responderId           String
+  answerText            String   @db.Text
+  aiAssessmentScore     Float?
+  aiAssessmentNotes     String?  @db.Text
+  createdAt             DateTime @default(now())
+
+  question            VerificationQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  verificationRequest VerificationRequest  @relation(fields: [verificationRequestId], references: [id], onDelete: Cascade)
+  responder           User                 @relation(fields: [responderId], references: [id], onDelete: Cascade)
+
+  @@unique([questionId, responderId])
+  @@index([verificationRequestId])
+}
+
+// ==============================================================================
+// 15-17: RECOVERY LIFECYCLE & SECURE CONVERSATIONS
+// ==============================================================================
+
+model Recovery {
+  id                  String         @id @default(cuid())
+  matchId             String         @unique
+  lostItemId          String
+  foundItemId         String
+  claimantId          String
+  finderId            String
+  status              RecoveryStatus @default(POTENTIAL_MATCH)
+  handoverLocation    String?
+  handoverAt          DateTime?
+  handoverNotes       String?        @db.Text
+  claimantConfirmedAt DateTime?
+  finderConfirmedAt   DateTime?
+  completedAt         DateTime?
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+
+  match        Match         @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  lostItem     Item          @relation("LostItemRecoveries", fields: [lostItemId], references: [id], onDelete: Cascade)
+  foundItem    Item          @relation("FoundItemRecoveries", fields: [foundItemId], references: [id], onDelete: Cascade)
+  claimant     User          @relation("ClaimantRecoveries", fields: [claimantId], references: [id], onDelete: Cascade)
+  finder       User          @relation("FinderRecoveries", fields: [finderId], references: [id], onDelete: Cascade)
+  conversation Conversation?
+  reports      Report[]      @relation("ReportedRecoveries")
+
+  @@index([claimantId, status])
+  @@index([finderId, status])
+  @@index([status])
+}
+
+model Conversation {
+  id         String    @id @default(cuid())
+  recoveryId String    @unique
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  recovery Recovery  @relation(fields: [recoveryId], references: [id], onDelete: Cascade)
+  messages Message[]
+}
+
+model Message {
+  id             String    @id @default(cuid())
+  conversationId String
+  senderId       String
+  body           String    @db.Text
+  isSystem       Boolean   @default(false)
+  readAt         DateTime?
+  createdAt      DateTime  @default(now())
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender       User         @relation(fields: [senderId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+}
+
+// ==============================================================================
+// 18-20: NOTIFICATIONS, AUDIT LOGS, REPORTS & BACKGROUND JOBS
+// ==============================================================================
+
+model Notification {
+  id           String           @id @default(cuid())
+  userId       String
+  type         NotificationType
+  title        String
+  message      String           @db.Text
+  linkUrl      String?
+  dedupeKey    String?          @unique
+  isRead       Boolean          @default(false)
+  readAt       DateTime?
+  channelInApp Boolean          @default(true)
+  channelEmail Boolean          @default(false)
+  emailSentAt  DateTime?
+  createdAt    DateTime         @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead, createdAt])
+}
+
+model AuditLog {
+  id            String    @id @default(cuid())
+  actorId       String?
+  actorType     ActorType
+  action        String
+  entityType    String
+  entityId      String
+  correlationId String?
+  metadataJson  Json?
+  ipAddress     String?
+  createdAt     DateTime  @default(now())
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@index([actorId, createdAt])
+  @@index([createdAt])
+}
+
+model Report {
+  id               String       @id @default(cuid())
+  reporterId       String
+  targetItemId     String?
+  targetUserId     String?
+  targetRecoveryId String?
+  reason           ReportReason
+  description      String       @db.Text
+  status           ReportStatus @default(OPEN)
+  resolvedById     String?
+  resolutionNotes  String?      @db.Text
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  reporter       User      @relation("ReportsSubmitted", fields: [reporterId], references: [id], onDelete: Cascade)
+  targetItem     Item?     @relation("ReportedItems", fields: [targetItemId], references: [id], onDelete: SetNull)
+  targetUser     User?     @relation("ReportsTargeted", fields: [targetUserId], references: [id], onDelete: SetNull)
+  targetRecovery Recovery? @relation("ReportedRecoveries", fields: [targetRecoveryId], references: [id], onDelete: SetNull)
+  resolvedBy     User?     @relation("ReportsResolved", fields: [resolvedById], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+}
+
+model BackgroundJob {
+  id          String    @id @default(cuid())
+  jobType     JobType
+  payloadJson Json
+  status      JobStatus @default(PENDING)
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(3)
+  lastError   String?   @db.Text
+  runAt       DateTime  @default(now())
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([status, runAt])
+}
+
+model RateLimitBucket {
+  key     String   @id
+  count   Int
+  resetAt DateTime
+
+  @@index([resetAt])
+}
