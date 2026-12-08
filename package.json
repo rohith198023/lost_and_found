@@ -9,6 +9,7 @@
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
     "test:e2e": "playwright test",
     "db:migrate": "prisma migrate dev",
     "db:seed": "tsx prisma/seed.ts",
@@ -20,6 +21,7 @@
     "audit:alignment": "tsx src/engineering-quality-auditor/cli.ts --param=problem-alignment",
     "audit:google": "tsx src/engineering-quality-auditor/cli.ts --param=google-services",
     "audit:full": "tsx src/engineering-quality-auditor/cli.ts",
+    "audit:plan": "tsx src/engineering-quality-auditor/cli.ts --plan",
     "audit:remediate": "tsx src/engineering-quality-auditor/cli.ts --remediate",
     "docs:validate": "tsx src/engineering-quality-auditor/cli.ts --validate-docs"
   },
@@ -47,6 +49,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@vitejs/plugin-react": "^6.3.1",
+    "@vitest/coverage-v8": "^5.1.2",
     "eslint": "^10",
     "eslint-config-next": "16.5.1",
     "prisma": "^6.19.3",

@@ -7,7 +7,7 @@ import { AccessibilityAnalyzer } from "./analyzers/AccessibilityAnalyzer";
 import { ProblemAlignmentAnalyzer } from "./analyzers/ProblemAlignmentAnalyzer";
 import { GoogleServicesAnalyzer } from "./analyzers/GoogleServicesAnalyzer";
 import { generateContextualAIReview } from "./ai-reviewer";
-import { runSafeRemediation, type RemediationAction } from "./remediator";
+import { buildRemediationPlan, type RemediationProposal } from "./remediator";
 import { writeAuditArtifacts } from "./report-generator";
 import type {
   AuditExecutionOptions,
@@ -36,8 +36,13 @@ export class EngineeringQualityAgent {
     options: AuditExecutionOptions
   ): Promise<{
     report: FullAuditReport;
-    remediations: RemediationAction[];
-    artifacts: { jsonPath: string; mdPath: string };
+    remediationProposals: RemediationProposal[];
+    artifacts: {
+      jsonPath: string;
+      mdPath: string;
+      historyJsonPath: string;
+      historyMdPath: string;
+    };
   }> {
     const ctx = scanRepository(rootDir);
     const selected = options.parameters?.length
@@ -49,17 +54,34 @@ export class EngineeringQualityAgent {
       parameters.push(await analyzer.analyze(ctx, options));
     }
 
-    const checksExecuted = options.executeCommands
-      ? ["tsc --noEmit", "eslint", "npm test", "npm audit --omit=dev", "static-analyzers"]
-      : ["static-analyzers"];
-    const checksSkipped = options.executeCommands
-      ? ["playwright-e2e (run separately via npm run test:e2e)"]
-      : ["tsc --noEmit", "eslint", "npm test", "npm audit --omit=dev", "playwright-e2e"];
+    const selectedKeys = new Set(selected.map((analyzer) => analyzer.key));
+    const commandGroups: Array<{ key: ParameterKey; commands: string[] }> = [
+      { key: "code-quality", commands: ["npx tsc --noEmit", "npm run lint"] },
+      { key: "security", commands: ["npm audit --omit=dev"] },
+      {
+        key: "testing",
+        commands: ["npm test", "npm run test:coverage"],
+      },
+    ];
+    const checksExecuted = ["static-analyzers"];
+    const checksSkipped = ["production-build", "playwright-e2e (npm run test:e2e)"];
+    for (const group of commandGroups) {
+      if (options.executeCommands && selectedKeys.has(group.key)) {
+        checksExecuted.push(...group.commands);
+      } else {
+        checksSkipped.push(...group.commands);
+      }
+    }
 
     const externalUnavailable: string[] = [];
     if (!process.env.GEMINI_API_KEY?.trim()) externalUnavailable.push("GEMINI_API_KEY");
     if (!process.env.RESEND_API_KEY?.trim()) externalUnavailable.push("RESEND_API_KEY");
-    if (!process.env.GOOGLE_CLIENT_ID?.trim()) externalUnavailable.push("GOOGLE_OAUTH (intentionally disabled)");
+    if (!process.env.GOOGLE_MAPS_SERVER_API_KEY?.trim()) {
+      externalUnavailable.push("GOOGLE_MAPS_SERVER_API_KEY");
+    }
+    if (!process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY?.trim()) {
+      externalUnavailable.push("NEXT_PUBLIC_GOOGLE_MAPS_API_KEY");
+    }
 
     const aiContextualNotes = await generateContextualAIReview(
       parameters,
@@ -81,10 +103,10 @@ export class EngineeringQualityAgent {
       aiContextualNotes,
     };
 
-    const remediations = runSafeRemediation(options.mode, parameters);
-    const artifacts = writeAuditArtifacts(rootDir, report, remediations);
+    const remediationProposals = buildRemediationPlan(options.mode, parameters);
+    const artifacts = writeAuditArtifacts(rootDir, report, remediationProposals);
 
-    return { report, remediations, artifacts };
+    return { report, remediationProposals, artifacts };
   }
 }
 

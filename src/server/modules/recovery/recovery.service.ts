@@ -111,8 +111,13 @@ export async function confirmHandover(
     throw new ForbiddenError("You are not a participant in this recovery.");
   }
 
-  if (recovery.status === "CANCELLED" || recovery.status === "DISPUTED") {
-    throw new ConflictError("Cannot confirm handover in current state.");
+  if (
+    recovery.status !== "OWNERSHIP_CONFIRMED" &&
+    recovery.status !== "HANDOVER_SCHEDULED"
+  ) {
+    throw new ConflictError(
+      "Handover can only be confirmed after ownership is confirmed and before recovery is closed."
+    );
   }
 
   const now = new Date();

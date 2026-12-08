@@ -5,6 +5,7 @@ import {
   buildPaginatedResult,
   parsePagination,
 } from "@/lib/utilities/pagination";
+import { serializeMatchItemForViewer } from "@/server/modules/matching/match-view";
 
 export const GET = withApiHandler(
   async (req, ctx) => {
@@ -44,6 +45,9 @@ export const GET = withApiHandler(
               model: true,
               color: true,
               locationDescription: true,
+              location: {
+                select: { city: true, state: true, country: true },
+              },
               eventAt: true,
               status: true,
               category: { select: { name: true } },
@@ -60,6 +64,9 @@ export const GET = withApiHandler(
               model: true,
               color: true,
               locationDescription: true,
+              location: {
+                select: { city: true, state: true, country: true },
+              },
               eventAt: true,
               status: true,
               category: { select: { name: true } },
@@ -83,7 +90,16 @@ export const GET = withApiHandler(
       prisma.match.count({ where }),
     ]);
 
-    return NextResponse.json(buildPaginatedResult(matches, total, pagination));
+    const viewer = ctx.user!;
+    const visibleMatches = matches.map((match) => ({
+      ...match,
+      lostItem: serializeMatchItemForViewer(match.lostItem, viewer),
+      foundItem: serializeMatchItemForViewer(match.foundItem, viewer),
+    }));
+
+    return NextResponse.json(
+      buildPaginatedResult(visibleMatches, total, pagination)
+    );
   },
   { requireAuth: true }
 );

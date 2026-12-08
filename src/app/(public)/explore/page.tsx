@@ -17,6 +17,10 @@ import { Card, CardContent } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorNotice } from "@/components/ui/ErrorNotice";
 import { LocationMap } from "@/components/maps/LocationMap";
+import {
+  ExploreFilters,
+  type ExploreCategory,
+} from "@/components/explore/ExploreFilters";
 
 interface ItemRow {
   id: string;
@@ -34,14 +38,9 @@ interface ItemRow {
   images: Array<{ id: string; url: string }>;
 }
 
-interface Category {
-  id: string;
-  name: string;
-}
-
 export default function ExplorePage() {
   const [items, setItems] = useState<ItemRow[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);
+  const [categories, setCategories] = useState<ExploreCategory[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [categoryError, setCategoryError] = useState<string | null>(null);
@@ -64,7 +63,7 @@ export default function ExplorePage() {
     try {
       const res = await fetch("/api/v1/items/categories");
       if (!res.ok) throw new Error("Category request failed");
-      const data = (await res.json()) as { categories?: Category[] };
+      const data = (await res.json()) as { categories?: ExploreCategory[] };
       setCategoryError(null);
       setCategories(data.categories ?? []);
     } catch {
@@ -155,133 +154,26 @@ export default function ExplorePage() {
       </div>
 
       {/* Filters */}
-      <Card>
-        <CardContent className="p-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
-          <div className="relative lg:col-span-2">
-            <Search
-              className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-[var(--text-muted)]"
-              aria-hidden="true"
-            />
-            <input
-              aria-label="Search items"
-              value={q}
-              onChange={(e) => {
-                setPage(1);
-                setQ(e.target.value);
-              }}
-              placeholder="Search title, brand, model, or location..."
-              className="w-full h-10 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] pl-9 pr-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            />
-          </div>
-
-          <select
-            aria-label="Filter by report type"
-            value={itemType}
-            onChange={(e) => {
-              setPage(1);
-              setItemType(e.target.value as "" | "LOST" | "FOUND");
-            }}
-            className="h-10 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 text-sm text-[var(--text-primary)]"
-          >
-            <option value="">All Types (Lost &amp; Found)</option>
-            <option value="LOST">Lost Items</option>
-            <option value="FOUND">Found Items</option>
-          </select>
-
-          <select
-            aria-label="Filter by category"
-            value={categoryId}
-            onChange={(e) => {
-              setPage(1);
-              setCategoryId(e.target.value);
-            }}
-            className="h-10 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 text-sm text-[var(--text-primary)]"
-          >
-            <option value="">All Categories</option>
-            {categories.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-
-          <select
-            aria-label="Sort order"
-            value={sort}
-            onChange={(e) =>
-              setSort(e.target.value as "newest" | "oldest" | "eventAt")
-            }
-            className="h-10 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 text-sm text-[var(--text-primary)]"
-          >
-            <option value="newest">Newest Reported</option>
-            <option value="eventAt">Most Recent Event</option>
-            <option value="oldest">Oldest Reported</option>
-          </select>
-
-          <div className="lg:col-span-5 flex flex-wrap items-center gap-3 pt-1">
-            <input
-              aria-label="Filter by color"
-              value={color}
-              onChange={(e) => {
-                setPage(1);
-                setColor(e.target.value);
-              }}
-              placeholder="Filter by color (e.g., Black)"
-              className="h-8 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 text-xs text-[var(--text-primary)]"
-            />
-            <input
-              aria-label="Filter by date reported"
-              type="date"
-              value={dateFrom}
-              onChange={(e) => {
-                setPage(1);
-                setDateFrom(e.target.value);
-              }}
-              className="h-8 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 text-xs text-[var(--text-primary)]"
-            />
-            <select
-              aria-label="Filter by distance radius"
-              value={radiusKm}
-              onChange={(e) => {
-                setPage(1);
-                setRadiusKm(e.target.value);
-                if (e.target.value && !radiusCenter) {
-                  navigator.geolocation?.getCurrentPosition((pos) => {
-                    setRadiusCenter({
-                      lat: Number(pos.coords.latitude.toFixed(6)),
-                      lng: Number(pos.coords.longitude.toFixed(6)),
-                    });
-                  });
-                }
-              }}
-              className="h-8 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 text-xs text-[var(--text-primary)]"
-            >
-              <option value="">Any distance</option>
-              <option value="5">Within 5 km</option>
-              <option value="25">Within 25 km</option>
-              <option value="100">Within 100 km</option>
-            </select>
-            {(q || itemType || categoryId || color || dateFrom || radiusKm) && (
-              <button
-                type="button"
-                onClick={() => {
-                  setQ("");
-                  setItemType("");
-                  setCategoryId("");
-                  setColor("");
-                  setDateFrom("");
-                  setRadiusKm("");
-                  setRadiusCenter(null);
-                  setPage(1);
-                }}
-                className="text-xs font-medium text-indigo-400 hover:text-indigo-300 cursor-pointer"
-              >
-                Clear filters
-              </button>
-            )}
-          </div>
-        </CardContent>
-      </Card>
+      <ExploreFilters
+        q={q}
+        setQ={setQ}
+        itemType={itemType}
+        setItemType={setItemType}
+        categoryId={categoryId}
+        setCategoryId={setCategoryId}
+        categories={categories}
+        sort={sort}
+        setSort={setSort}
+        color={color}
+        setColor={setColor}
+        dateFrom={dateFrom}
+        setDateFrom={setDateFrom}
+        radiusKm={radiusKm}
+        setRadiusKm={setRadiusKm}
+        radiusCenter={radiusCenter}
+        setRadiusCenter={setRadiusCenter}
+        setPage={setPage}
+      />
 
       {categoryError ? (
         <ErrorNotice

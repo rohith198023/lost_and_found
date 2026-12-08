@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import type { ItemType, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/database/prisma";
-import { logger } from "@/lib/logging/logger";
 import {
   ConflictError,
   ForbiddenError,
@@ -13,315 +12,17 @@ import {
   parsePagination,
   type PaginatedResult,
 } from "@/lib/utilities/pagination";
-import { geminiProvider } from "@/server/integrations/gemini-provider";
 import { googleMapsLocationProvider } from "@/server/integrations/maps-provider";
-import { storageProvider } from "@/server/integrations/storage-provider";
 import { recordAuditLog } from "@/server/modules/audit/audit.service";
-import { runMatchingForItem } from "@/server/modules/matching/matching.service";
+import { enrichItemWithAIAndRunMatching } from "./item-enrichment";
+import {
+  reportItemInclude,
+  toPublicItemView,
+  type PublicItemView,
+} from "./item-view";
 
-const reportItemInclude = {
-  owner: { select: { name: true } },
-  category: { select: { name: true, slug: true } },
-  images: true,
-  attributes: true,
-  location: { select: { city: true, state: true, country: true } },
-} satisfies Prisma.ItemInclude;
-
-export interface PublicItemView {
-  id: string;
-  ownerId: string;
-  ownerName: string;
-  title: string;
-  description: string;
-  privateDetails?: string | null;
-  itemType: ItemType;
-  categoryId: string;
-  categoryName: string;
-  categorySlug: string;
-  brand: string | null;
-  model: string | null;
-  color: string | null;
-  distinguishingFeatures: string | null;
-  status: string;
-  eventAt: Date;
-  latitude: number | null;
-  longitude: number | null;
-  locationDescription: string;
-  storageInfo: string | null;
-  rewardAmount: number | null;
-  rewardCurrency: string | null;
-  contactPreference: string;
-  aiSummary: string | null;
-  isSeedData: boolean;
-  createdAt: Date;
-  updatedAt: Date;
-  images: Array<{
-    id: string;
-    url: string;
-    isPrimary: boolean;
-    aiVisualSummary: string | null;
-  }>;
-  attributes: Array<{
-    key: string;
-    value: string;
-    source: string;
-  }>;
-}
-
-export function toPublicItemView(
-  item: {
-    id: string;
-    ownerId: string;
-    title: string;
-    description: string;
-    privateDetails: string | null;
-    itemType: ItemType;
-    categoryId: string;
-    brand: string | null;
-    model: string | null;
-    color: string | null;
-    distinguishingFeatures: string | null;
-    status: string;
-    eventAt: Date;
-    latitude: number | null;
-    longitude: number | null;
-    locationDescription: string;
-    location: {
-      city: string | null;
-      state: string | null;
-      country: string | null;
-    } | null;
-    storageInfo: string | null;
-    rewardAmount: number | null;
-    rewardCurrency: string | null;
-    contactPreference: string;
-    aiSummary: string | null;
-    isSeedData: boolean;
-    createdAt: Date;
-    updatedAt: Date;
-    owner: { name: string };
-    category: { name: string; slug: string };
-    images: Array<{
-      id: string;
-      url: string;
-      isPrimary: boolean;
-      aiVisualSummary: string | null;
-    }>;
-    attributes: Array<{
-      key: string;
-      value: string;
-      source: string;
-    }>;
-  },
-  includePrivate: boolean
-): PublicItemView {
-  return {
-    id: item.id,
-    ownerId: item.ownerId,
-    ownerName: item.owner.name,
-    title: item.title,
-    description: item.description,
-    ...(includePrivate ? { privateDetails: item.privateDetails } : {}),
-    itemType: item.itemType,
-    categoryId: item.categoryId,
-    categoryName: item.category.name,
-    categorySlug: item.category.slug,
-    brand: item.brand,
-    model: item.model,
-    color: item.color,
-    distinguishingFeatures: item.distinguishingFeatures,
-    status: item.status,
-    eventAt: item.eventAt,
-    latitude: includePrivate
-      ? item.latitude
-      : item.latitude === null
-        ? null
-        : Number(item.latitude.toFixed(2)),
-    longitude: includePrivate
-      ? item.longitude
-      : item.longitude === null
-        ? null
-        : Number(item.longitude.toFixed(2)),
-    locationDescription: includePrivate
-      ? item.locationDescription
-      : [
-          item.location?.city,
-          item.location?.state,
-          item.location?.country,
-        ]
-          .filter(Boolean)
-          .join(", ") || "Approximate area",
-    storageInfo: includePrivate ? item.storageInfo : null,
-    rewardAmount: item.rewardAmount,
-    rewardCurrency: item.rewardCurrency,
-    contactPreference: item.contactPreference,
-    aiSummary: item.aiSummary,
-    isSeedData: item.isSeedData,
-    createdAt: item.createdAt,
-    updatedAt: item.updatedAt,
-    images: item.images.map((img) => ({
-      id: img.id,
-      url: img.url,
-      isPrimary: img.isPrimary,
-      aiVisualSummary: img.aiVisualSummary,
-    })),
-    attributes: item.attributes.map((attr) => ({
-      key: attr.key,
-      value: attr.value,
-      source: attr.source,
-    })),
-  };
-}
-
-export async function enrichItemWithAIAndRunMatching(
-  itemId: string,
-  correlationId?: string
-): Promise<void> {
-  const job = await prisma.backgroundJob.create({
-    data: {
-      jobType: "ANALYZE_ITEM",
-      payloadJson: { itemId },
-      status: "RUNNING",
-      attempts: 1,
-    },
-  });
-
-  try {
-    const item = await prisma.item.findUnique({
-      where: { id: itemId },
-      include: { images: true },
-    });
-    if (!item) {
-      await prisma.backgroundJob.update({
-        where: { id: job.id },
-        data: { status: "COMPLETED", completedAt: new Date() },
-      });
-      return;
-    }
-
-    if (geminiProvider.isConfigured()) {
-      const [descAttr, embedding] = await Promise.all([
-        geminiProvider.analyzeDescription(
-          item.title,
-          item.description,
-          item.itemType
-        ),
-        geminiProvider.generateEmbedding(
-          `${item.title}. ${item.description}. Brand: ${item.brand ?? ""}. Model: ${item.model ?? ""}. Color: ${item.color ?? ""}. ${item.distinguishingFeatures ?? ""}`
-        ),
-      ]);
-
-      const extraAttrs: Array<{
-        itemId: string;
-        key: string;
-        value: string;
-        confidence: number;
-        source: "AI_TEXT";
-      }> = [];
-
-      if (descAttr) {
-        if (descAttr.material) {
-          extraAttrs.push({
-            itemId,
-            key: "material",
-            value: descAttr.material,
-            confidence: 0.85,
-            source: "AI_TEXT",
-          });
-        }
-        if (descAttr.shape) {
-          extraAttrs.push({
-            itemId,
-            key: "shape",
-            value: descAttr.shape,
-            confidence: 0.85,
-            source: "AI_TEXT",
-          });
-        }
-        for (const feat of descAttr.distinguishingFeatures.slice(0, 5)) {
-          extraAttrs.push({
-            itemId,
-            key: "feature",
-            value: feat,
-            confidence: 0.8,
-            source: "AI_TEXT",
-          });
-        }
-      }
-
-      await prisma.$transaction(async (tx) => {
-        await tx.item.update({
-          where: { id: itemId },
-          data: {
-            brand: item.brand || descAttr?.brand || null,
-            model: item.model || descAttr?.model || null,
-            color: item.color || descAttr?.color || null,
-            aiSummary: descAttr?.summary || null,
-            aiAttributesJson: (descAttr ?? undefined) as
-              | Prisma.InputJsonValue
-              | undefined,
-            embeddingJson: (embedding ?? undefined) as
-              | Prisma.InputJsonValue
-              | undefined,
-            aiProcessedAt: new Date(),
-          },
-        });
-
-        if (extraAttrs.length > 0) {
-          await tx.itemAttribute.createMany({ data: extraAttrs });
-        }
-      });
-
-      // Analyze images with Gemini multimodal vision
-      for (const img of item.images) {
-        if (img.aiVisualSummary) continue;
-        const buf = await storageProvider.readImage(img.storageKey);
-        if (!buf) continue;
-        const vision = await geminiProvider.analyzeImage(
-          buf,
-          img.mimeType,
-          item.title
-        );
-        if (vision) {
-          const imgEmb = await geminiProvider.generateEmbedding(
-            `${vision.objectCategory ?? ""} ${vision.brand ?? ""} ${vision.color ?? ""} ${vision.summary} ${vision.visualCharacteristics.join(", ")}`
-          );
-          await prisma.itemImage.update({
-            where: { id: img.id },
-            data: {
-              aiVisualSummary: vision.summary,
-              aiExtractedJson: vision as unknown as Prisma.InputJsonValue,
-              embeddingJson: (imgEmb ?? undefined) as
-                | Prisma.InputJsonValue
-                | undefined,
-            },
-          });
-        }
-      }
-    }
-
-    await runMatchingForItem(itemId, correlationId);
-
-    await prisma.backgroundJob.update({
-      where: { id: job.id },
-      data: { status: "COMPLETED", completedAt: new Date() },
-    });
-  } catch (error) {
-    logger.error("AI enrichment & matching background job failed", {
-      module: "ItemService",
-      itemId,
-      correlationId,
-      error: error instanceof Error ? error.message : String(error),
-    });
-    await prisma.backgroundJob.update({
-      where: { id: job.id },
-      data: {
-        status: "FAILED",
-        lastError: error instanceof Error ? error.message : String(error),
-      },
-    });
-  }
-}
+export { enrichItemWithAIAndRunMatching, toPublicItemView };
+export type { PublicItemView };
 
 export async function createItemReport(
   ownerId: string,
@@ -573,13 +274,7 @@ export async function searchItems(params: {
   const [rows, total] = await Promise.all([
     prisma.item.findMany({
       where,
-      include: {
-        owner: { select: { name: true } },
-        category: { select: { name: true, slug: true } },
-        images: true,
-        attributes: true,
-        location: { select: { city: true, state: true, country: true } },
-      },
+      include: reportItemInclude,
       orderBy,
       skip: pagination.skip,
       take: pagination.limit,
@@ -622,13 +317,7 @@ export async function getItemById(
 ): Promise<PublicItemView> {
   const item = await prisma.item.findUnique({
     where: { id: itemId },
-    include: {
-      owner: { select: { name: true } },
-      category: { select: { name: true, slug: true } },
-      images: true,
-      attributes: true,
-      location: { select: { city: true, state: true, country: true } },
-    },
+    include: reportItemInclude,
   });
 
   if (!item || item.status === "REMOVED") {

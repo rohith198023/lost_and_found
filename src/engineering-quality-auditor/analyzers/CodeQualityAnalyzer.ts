@@ -132,13 +132,8 @@ export class CodeQualityAnalyzer implements IParameterAnalyzer {
     checks.push({
       id: "CQ-05",
       title: "Layered architecture & Dependency Inversion interfaces",
-      status:
-        hasAiInterface && hasModularServices && oversizedFiles.length <= 2
-          ? "PASS"
-          : hasAiInterface && hasModularServices
-            ? "PARTIAL"
-            : "FAIL",
-      evidence: `AI interface=${hasAiInterface}, modular domain services=${hasModularServices}, files >500 LOC=${oversizedFiles.length} (${oversizedFiles.map((o) => `${o.file}:${o.lines}`).join(", ") || "none"}).`,
+      status: hasAiInterface && hasModularServices ? "PARTIAL" : "FAIL",
+      evidence: `Static structural indicators only; AI interface=${hasAiInterface}, modular domain services=${hasModularServices}, files >500 LOC=${oversizedFiles.length} (${oversizedFiles.map((o) => `${o.file}:${o.lines}`).join(", ") || "none"}). SOLID behavior requires design review.`,
       filePaths: [
         "src/server/integrations/ai-provider.interface.ts",
         "src/server/integrations/maps-provider.ts",
@@ -173,43 +168,21 @@ export class CodeQualityAnalyzer implements IParameterAnalyzer {
     checks.push({
       id: "CQ-06",
       title: "All API routes use centralized withApiHandler middleware",
-      status: routesWithoutWrapper.length === 0 ? "PASS" : "PARTIAL",
+      status: routesWithoutWrapper.length === 0 ? "PARTIAL" : "FAIL",
       evidence:
         routesWithoutWrapper.length === 0
-          ? `All ${ctx.apiRoutes.length} API routes use withApiHandler.`
+          ? `Static scan found withApiHandler in all ${ctx.apiRoutes.length} API routes; route behavior and options are not executed by this check.`
           : `${routesWithoutWrapper.length} routes missing withApiHandler: ${routesWithoutWrapper.join(", ")}`,
     });
 
-    // 7. Dead code check (legacy Google OAuth routes when feature was removed)
-    const legacyGoogleAuthRoutes = ctx.apiRoutes.filter((r) =>
-      r.includes("/api/v1/auth/google")
-    );
+    // 7. File presence cannot establish whether a route is dead or unreferenced.
     checks.push({
       id: "CQ-07",
-      title: "No unreferenced legacy route handlers",
-      status: legacyGoogleAuthRoutes.length === 0 ? "PASS" : "PARTIAL",
+      title: "Dead or unreferenced route handlers reviewed",
+      status: "NOT_VERIFIED",
       evidence:
-        legacyGoogleAuthRoutes.length === 0
-          ? "No legacy unreferenced API routes detected."
-          : `Legacy Google OAuth routes still present: ${legacyGoogleAuthRoutes.join(", ")}`,
-      filePaths: legacyGoogleAuthRoutes,
+        "A file-presence scan cannot determine whether a route has runtime consumers; no call-graph or manual dead-code review was executed.",
     });
-    if (legacyGoogleAuthRoutes.length > 0) {
-      findings.push({
-        findingId: "CQ-DEAD-OAUTH",
-        parameter: "code-quality",
-        severity: "LOW",
-        filePath: legacyGoogleAuthRoutes[0],
-        description:
-          "Legacy Google OAuth routes remain in repository after Google OAuth was intentionally removed from the UI.",
-        technicalImpact: "Increases maintenance surface and causes confusion during audits.",
-        verificationMethod: "API route discovery scan",
-        recommendedFix:
-          "Remove legacy /api/v1/auth/google routes and unused OAuth helpers if Google OAuth will not be re-enabled.",
-        status: "OPEN",
-        verificationEvidence: legacyGoogleAuthRoutes.join(", "),
-      });
-    }
 
     const { score, explanation } = calculateParameterScore(checks);
     return {

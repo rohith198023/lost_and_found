@@ -145,7 +145,7 @@ test.describe.serial("Complete E2E Feature Audit", () => {
     ).toBeVisible({ timeout: 15000 });
     await expectNoAxeViolations(page, "/report/lost");
 
-    await expect(page.locator("#categoryId option").first()).toBeAttached({
+    await expect(page.locator("#categoryId")).toBeEnabled({
       timeout: 15000,
     });
     await page.getByLabel(/Item title/i).fill(`Sony WH-1000XM5 Headphones ${UNIQUE}`);
@@ -255,7 +255,7 @@ test.describe.serial("Complete E2E Feature Audit", () => {
       page.getByRole("heading", { name: /Report a Found Item/i })
     ).toBeVisible({ timeout: 15000 });
 
-    await expect(page.locator("#categoryId option").first()).toBeAttached({
+    await expect(page.locator("#categoryId")).toBeEnabled({
       timeout: 15000,
     });
     await page
@@ -366,6 +366,9 @@ test.describe.serial("Complete E2E Feature Audit", () => {
         m.lostItem.id === lostItemId && m.foundItem.id === foundItemId
     );
     expect(targetMatch).toBeTruthy();
+    expect(targetMatch.foundItem.locationDescription).not.toContain(
+      "Westlake Transit Mezzanine"
+    );
     matchId = targetMatch.id;
 
     // Start Ownership Verification

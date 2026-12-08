@@ -49,7 +49,19 @@ export async function initiateVerificationWorkflow(
   if (existingActive) {
     return prisma.verificationRequest.findUniqueOrThrow({
       where: { id: existingActive.id },
-      include: { questions: { orderBy: { orderIndex: "asc" } }, answers: true },
+      include: {
+        questions: {
+          orderBy: { orderIndex: "asc" },
+          select: {
+            id: true,
+            questionText: true,
+            category: true,
+            orderIndex: true,
+            // Never expose expectedHintPrivate to claimant!
+          },
+        },
+        answers: true,
+      },
     });
   }
 

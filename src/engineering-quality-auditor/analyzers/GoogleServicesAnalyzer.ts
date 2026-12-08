@@ -33,8 +33,8 @@ export class GoogleServicesAnalyzer implements IParameterAnalyzer {
     checks.push({
       id: "GOOG-01",
       title: "Google Gemini AI SDK (@google/genai) server-side integration, validation & timeout",
-      status: hasGenAiSdk && hasGeminiKeyHandling ? "PASS" : "PARTIAL",
-      evidence: `@google/genai=${hasGenAiSdk}, serverKey+ZodValidation+Timeout=${hasGeminiKeyHandling}`,
+      status: hasGenAiSdk && hasGeminiKeyHandling ? "PARTIAL" : "FAIL",
+      evidence: `Static SDK and implementation indicators: @google/genai=${hasGenAiSdk}, serverKey+ZodValidation+Timeout=${hasGeminiKeyHandling}; live provider behavior was not verified.`,
       filePaths: ["src/server/integrations/gemini-provider.ts"],
     });
 
@@ -43,10 +43,10 @@ export class GoogleServicesAnalyzer implements IParameterAnalyzer {
     checks.push({
       id: "GOOG-02",
       title: "Google Gemini API key configured in current environment",
-      status: geminiConfigured ? "PASS" : "NOT_VERIFIED",
+      status: "NOT_VERIFIED",
       evidence: geminiConfigured
-        ? "GEMINI_API_KEY is present in server environment (value redacted)."
-        : "GEMINI_API_KEY is not set; deterministic fallback active.",
+        ? "GEMINI_API_KEY is present (value redacted), but a live Gemini request was not made."
+        : "GEMINI_API_KEY is not set; live Gemini behavior is unavailable.",
     });
 
     // 3. Google Maps Platform implementation and runtime configuration
@@ -69,13 +69,13 @@ export class GoogleServicesAnalyzer implements IParameterAnalyzer {
       title: "Google Maps JavaScript and Geocoding APIs with fallback",
       status: hasGoogleMapsIntegration
         ? googleMapsConfigured
-          ? "PASS"
+          ? "PARTIAL"
           : "NOT_VERIFIED"
         : "FAIL",
       evidence: !hasGoogleMapsIntegration
         ? "Google Maps client or server integration is incomplete."
         : googleMapsConfigured
-          ? "Google Maps client and server keys are present (values redacted)."
+          ? "Google Maps source integration and both keys are present (values redacted); live API behavior was not tested."
           : "Google Maps integration exists; both restricted API keys are required for live verification.",
       filePaths: [
         "src/components/maps/GoogleMapsMap.tsx",
@@ -83,17 +83,13 @@ export class GoogleServicesAnalyzer implements IParameterAnalyzer {
       ],
     });
 
-    // 4. Google OAuth (intentionally removed from UI; legacy routes disabled/unconfigured)
-    const oauthConfigured = Boolean(
-      process.env.GOOGLE_CLIENT_ID?.trim() && process.env.GOOGLE_CLIENT_SECRET?.trim()
-    );
     checks.push({
       id: "GOOG-04",
       title: "Google OAuth is optional and is not required for Google Maps",
-      status: oauthConfigured ? "PASS" : "NOT_APPLICABLE",
+      status: "NOT_APPLICABLE",
       evidence:
         "OAuth is optional; the application supports email/password authentication independently.",
-      notes: "Legacy /api/v1/auth/google/* routes remain unconfigured.",
+      notes: "Google OAuth configuration is unrelated to Google Maps API availability.",
     });
 
     const { score, explanation } = calculateParameterScore(checks);

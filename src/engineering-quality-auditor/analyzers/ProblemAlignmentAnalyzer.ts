@@ -47,6 +47,8 @@ const PROBLEM_REQUIREMENTS: Array<{
     files: [
       "src/server/integrations/gemini-provider.ts",
       "src/server/modules/items/item.service.ts",
+      "src/server/modules/items/item-enrichment.ts",
+      "src/server/modules/items/item-view.ts",
     ],
     keywords: ["analyzeImage", "aiVisualSummary"],
   },
@@ -149,9 +151,9 @@ export class ProblemAlignmentAnalyzer implements IParameterAnalyzer {
       checks.push({
         id: req.id,
         title: req.title,
-        status: ok ? "PASS" : "FAIL",
+        status: ok ? "PARTIAL" : "FAIL",
         evidence: ok
-          ? `Verified files (${req.files.length}) & domain symbols (${req.keywords.join(", ")}).`
+          ? `Static file and symbol indicators found; the end-to-end workflow was not executed. Files: ${req.files.join(", ")}. Symbols: ${req.keywords.join(", ")}.`
           : `Missing files: [${missingFiles.join(", ")}], missing symbols: [${missingKeywords.join(", ")}]`,
         filePaths: req.files,
       });

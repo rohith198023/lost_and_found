@@ -33,8 +33,8 @@ export class SecurityAnalyzer implements IParameterAnalyzer {
     checks.push({
       id: "SEC-01",
       title: "Argon2id password hashing & hashed HttpOnly session cookies",
-      status: hasArgon2 && hasHttpOnlySession ? "PASS" : "FAIL",
-      evidence: `argon2id=${hasArgon2}, httpOnly+hashedSession=${hasHttpOnlySession}`,
+      status: hasArgon2 && hasHttpOnlySession ? "PARTIAL" : "FAIL",
+      evidence: `Static source indicators: argon2id=${hasArgon2}, httpOnly+hashedSession=${hasHttpOnlySession}; complete auth lifecycle behavior was not verified.`,
       filePaths: ["src/lib/security/password.ts", "src/server/middleware/session.ts"],
     });
 
@@ -46,8 +46,8 @@ export class SecurityAnalyzer implements IParameterAnalyzer {
     checks.push({
       id: "SEC-02",
       title: "All admin API routes enforce requireAdmin: true",
-      status: adminRoutes.length > 0 && adminGuarded ? "PASS" : "FAIL",
-      evidence: `${adminRoutes.length} admin routes inspected; all guarded=${adminGuarded}`,
+      status: adminRoutes.length > 0 && adminGuarded ? "PARTIAL" : "FAIL",
+      evidence: `${adminRoutes.length} admin route sources contain requireAdmin: true=${adminGuarded}; authorization behavior was not exercised.`,
       filePaths: adminRoutes,
     });
 
@@ -59,8 +59,8 @@ export class SecurityAnalyzer implements IParameterAnalyzer {
     checks.push({
       id: "SEC-03",
       title: "Image upload magic-byte verification & Sharp EXIF stripping",
-      status: hasMagicBytes && hasSharpStrip ? "PASS" : "PARTIAL",
-      evidence: `magicBytes=${hasMagicBytes}, sharpReencode=${hasSharpStrip}`,
+      status: hasMagicBytes && hasSharpStrip ? "PARTIAL" : "FAIL",
+      evidence: `Static upload-control indicators: magicBytes=${hasMagicBytes}, sharpReencode=${hasSharpStrip}; malicious uploads and output metadata were not exercised.`,
       filePaths: [
         "src/lib/security/file-validation.ts",
         "src/server/integrations/storage-provider.ts",
@@ -104,9 +104,9 @@ export class SecurityAnalyzer implements IParameterAnalyzer {
     checks.push({
       id: "SEC-05",
       title: "HTTP security headers configured in next.config.ts",
-      status: hasSecHeaders ? "PASS" : "FAIL",
+      status: hasSecHeaders ? "PARTIAL" : "FAIL",
       evidence: hasSecHeaders
-        ? "X-Content-Type-Options, X-Frame-Options, Referrer-Policy, Permissions-Policy configured."
+        ? "Static configuration contains key security headers; deployed response headers were not checked."
         : "Security headers missing from next.config.ts",
       filePaths: ["next.config.ts"],
     });
@@ -127,8 +127,8 @@ export class SecurityAnalyzer implements IParameterAnalyzer {
     checks.push({
       id: "SEC-06",
       title: "AI prompt-injection isolation & non-autonomous ownership approval",
-      status: hasPromptGuard && noAutoApprove ? "PASS" : "PARTIAL",
-      evidence: `promptGuard=${hasPromptGuard}, humanReviewRequired=${noAutoApprove}`,
+      status: hasPromptGuard && noAutoApprove ? "PARTIAL" : "FAIL",
+      evidence: `Static prompt-guard and review-state indicators: promptGuard=${hasPromptGuard}, humanReviewRequired=${noAutoApprove}; adversarial workflow behavior was not exercised.`,
       filePaths: [
         "src/lib/security/prompt-guard.ts",
         "src/server/integrations/gemini-provider.ts",
@@ -190,10 +190,10 @@ export class SecurityAnalyzer implements IParameterAnalyzer {
     checks.push({
       id: "SEC-08",
       title: "Rate limiting implemented across sensitive endpoints",
-      status: isInMemoryRateLimit ? "PARTIAL" : "PASS",
+      status: isInMemoryRateLimit ? "PARTIAL" : "NOT_VERIFIED",
       evidence: isInMemoryRateLimit
         ? "In-memory Map rate limiter active (effective single-instance; requires Redis/Upstash for multi-instance horizontal scaling)."
-        : "Distributed rate limiter configured.",
+        : "No process-local Map pattern detected; distributed rate-limit behavior was not verified.",
       filePaths: ["src/server/middleware/rate-limit.ts"],
     });
     if (isInMemoryRateLimit) {

@@ -3,6 +3,25 @@ import { prisma } from "@/lib/database/prisma";
 import { logger } from "@/lib/logging/logger";
 import { emailProvider } from "@/server/integrations/email-provider";
 
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (character) => {
+    switch (character) {
+      case "&":
+        return "&amp;";
+      case "<":
+        return "&lt;";
+      case ">":
+        return "&gt;";
+      case '"':
+        return "&quot;";
+      case "'":
+        return "&#39;";
+      default:
+        return character;
+    }
+  });
+}
+
 export interface CreateNotificationInput {
   userId: string;
   type: NotificationType;
@@ -56,7 +75,7 @@ export async function createNotification(
         to: user.email,
         subject: `[Lost & Found Detective] ${input.title}`,
         text: `${input.message}\n\nView details: ${fullLink}`,
-        html: `<p>Hi ${user.name},</p><p>${input.message}</p><p><a href="${fullLink}">View details</a></p>`,
+        html: `<p>Hi ${escapeHtml(user.name)},</p><p>${escapeHtml(input.message)}</p><p><a href="${escapeHtml(fullLink)}">View details</a></p>`,
       });
       if (res.sent) {
         emailSentAt = new Date();

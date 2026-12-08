@@ -23,8 +23,14 @@ Open [http://localhost:3000](http://localhost:3000).
 npm run lint
 npm run typecheck
 npm test
+npm run test:coverage
 npm run build
 ```
+
+Coverage includes all `src` TypeScript files and enforces focused thresholds for
+match-location serialization and notification email rendering. The
+`npm run audit:plan` command writes reviewable remediation proposals; it does
+not edit source files.
 
 ## Deployment
 

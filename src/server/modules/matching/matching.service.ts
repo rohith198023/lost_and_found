@@ -105,51 +105,70 @@ export async function runMatchingForItem(
   });
 
   const sourceCandidate = toCandidateItem(sourceItem);
-  let count = 0;
+  const scoredMatches = candidates
+    .map((cand) => {
+      const targetCandidate = toCandidateItem(cand);
+      const lostItem = sourceItem.itemType === "LOST" ? sourceItem : cand;
+      const foundItem = sourceItem.itemType === "FOUND" ? sourceItem : cand;
+      const lostCand =
+        sourceItem.itemType === "LOST" ? sourceCandidate : targetCandidate;
+      const foundCand =
+        sourceItem.itemType === "FOUND" ? sourceCandidate : targetCandidate;
 
-  for (const cand of candidates) {
-    const targetCandidate = toCandidateItem(cand);
-    const lostItem =
-      sourceItem.itemType === "LOST" ? sourceItem : cand;
-    const foundItem =
-      sourceItem.itemType === "FOUND" ? sourceItem : cand;
-    const lostCand =
-      sourceItem.itemType === "LOST" ? sourceCandidate : targetCandidate;
-    const foundCand =
-      sourceItem.itemType === "FOUND" ? sourceCandidate : targetCandidate;
+      const computed = evaluateCandidateMatch(
+        lostCand,
+        foundCand,
+        DEFAULT_MATCH_WEIGHTS
+      );
 
-    const computed = evaluateCandidateMatch(
-      lostCand,
-      foundCand,
-      DEFAULT_MATCH_WEIGHTS
+      return { lostItem, foundItem, computed };
+    })
+    .filter((entry) => entry.computed.categoryTier !== "BELOW_THRESHOLD");
+
+  // Generate AI explanations in bounded concurrent batches (size 3) for Strong/Promising matches
+  const aiExplanations = new Map<string, string>();
+  if (geminiProvider.isConfigured()) {
+    const qualifying = scoredMatches.filter(
+      ({ computed }) =>
+        computed.categoryTier === "STRONG" ||
+        computed.categoryTier === "PROMISING"
     );
-
-    // Do not automatically recommend matches below 40
-    if (computed.categoryTier === "BELOW_THRESHOLD") {
-      continue;
-    }
-
-    // Generate AI explanation for Strong or Promising matches if Gemini is configured
-    let explanation = computed.deterministicExplanation;
-    if (
-      (computed.categoryTier === "STRONG" ||
-        computed.categoryTier === "PROMISING") &&
-      geminiProvider.isConfigured()
-    ) {
-      const aiExplanation = await geminiProvider.generateMatchExplanation({
-        lostTitle: lostItem.title,
-        lostDescription: lostItem.description,
-        foundTitle: foundItem.title,
-        foundDescription: foundItem.description,
-        confidenceScore: computed.confidenceScore,
-        signals: computed.signals,
-        distanceKm: computed.signals.distanceKm,
-        timeDiffHours: computed.signals.timeDiffHours,
-      });
-      if (aiExplanation) {
-        explanation = aiExplanation;
+    const BATCH_SIZE = 3;
+    for (let i = 0; i < qualifying.length; i += BATCH_SIZE) {
+      const batch = qualifying.slice(i, i + BATCH_SIZE);
+      const results = await Promise.allSettled(
+        batch.map(({ lostItem, foundItem, computed }) =>
+          geminiProvider
+            .generateMatchExplanation({
+              lostTitle: lostItem.title,
+              lostDescription: lostItem.description,
+              foundTitle: foundItem.title,
+              foundDescription: foundItem.description,
+              confidenceScore: computed.confidenceScore,
+              signals: computed.signals,
+              distanceKm: computed.signals.distanceKm,
+              timeDiffHours: computed.signals.timeDiffHours,
+            })
+            .then((text) => ({
+              key: `${lostItem.id}:${foundItem.id}`,
+              text,
+            }))
+        )
+      );
+      for (const res of results) {
+        if (res.status === "fulfilled" && res.value.text) {
+          aiExplanations.set(res.value.key, res.value.text);
+        }
       }
     }
+  }
+
+  let count = 0;
+
+  for (const { lostItem, foundItem, computed } of scoredMatches) {
+    const explanation =
+      aiExplanations.get(`${lostItem.id}:${foundItem.id}`) ??
+      computed.deterministicExplanation;
 
     const match = await prisma.$transaction(async (tx) => {
       const upserted = await tx.match.upsert({

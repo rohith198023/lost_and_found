@@ -1,38 +1,35 @@
 import type { AuditMode, ParameterReport } from "./types";
 
-export interface RemediationAction {
+export interface RemediationProposal {
   findingId: string;
   action: string;
-  applied: boolean;
   reason: string;
 }
 
 /**
- * Safe Remediation Engine:
- * - MODE A (AUDIT_ONLY): never modifies any files; returns empty actions.
- * - MODE B (AUDIT_AND_REMEDIATE): only proposes/records safe non-destructive actions.
- *   Never deletes migrations, never modifies production secrets, never weakens tests or auth.
+ * Conservative remediation planner:
+ * - MODE A (AUDIT_ONLY): never modifies any files; returns no proposals.
+ * - MODE B (AUDIT_AND_PLAN): records proposals for developer review and never edits files.
  */
-export function runSafeRemediation(
+export function buildRemediationPlan(
   mode: AuditMode,
   reports: ParameterReport[]
-): RemediationAction[] {
+): RemediationProposal[] {
   if (mode === "AUDIT_ONLY") {
     return [];
   }
 
-  const actions: RemediationAction[] = [];
+  const proposals: RemediationProposal[] = [];
   for (const report of reports) {
     for (const finding of report.findings) {
       if (finding.status !== "OPEN") continue;
-      actions.push({
+      proposals.push({
         findingId: finding.findingId,
         action: finding.recommendedFix,
-        applied: false,
         reason:
-          "Requires explicit developer review (architectural/dependency/policy change).",
+          "Proposal only; this mode does not modify source files and requires developer review.",
       });
     }
   }
-  return actions;
+  return proposals;
 }

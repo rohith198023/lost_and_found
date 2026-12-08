@@ -13,7 +13,9 @@ export async function generateContextualAIReview(
 ): Promise<string | undefined> {
   if (!enabled) return undefined;
   const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) return undefined;
+  if (!apiKey) {
+    return "AI contextual review skipped: GEMINI_API_KEY is not configured.";
+  }
 
   const summary = reports.map((r) => ({
     parameter: r.displayName,
@@ -39,8 +41,12 @@ export async function generateContextualAIReview(
       config: { temperature: 0.2 },
     });
 
-    return response.text?.trim() || undefined;
-  } catch {
-    return undefined;
+    return (
+      response.text?.trim() ||
+      "AI contextual review returned an empty response."
+    );
+  } catch (error) {
+    const errorType = error instanceof Error ? error.name : "UnknownError";
+    return `AI contextual review failed (${errorType}); inspect provider configuration and server logs.`;
   }
 }

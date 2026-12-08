@@ -1,11 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { FullAuditReport } from "./types";
-import type { RemediationAction } from "./remediator";
+import type { RemediationProposal } from "./remediator";
 
 export function formatScorecardMarkdown(
   report: FullAuditReport,
-  remediations: RemediationAction[]
+  proposals: RemediationProposal[]
 ): string {
   const lines: string[] = [];
   lines.push("# Engineering Quality Intelligence Agent — Final Scorecard");
@@ -73,12 +73,12 @@ export function formatScorecardMarkdown(
     lines.push("");
   }
 
-  if (remediations.length > 0) {
-    lines.push("## Safe Remediation Log (Mode B)");
+  if (proposals.length > 0) {
+    lines.push("## Proposed Remediation Plan (not applied)");
     lines.push("");
-    for (const r of remediations) {
+    for (const r of proposals) {
       lines.push(
-        `- **${r.findingId}** (applied=${r.applied}): ${r.action} — *${r.reason}*`
+        `- **${r.findingId}**: ${r.action} — *${r.reason}*`
       );
     }
     lines.push("");
@@ -97,16 +97,37 @@ export function formatScorecardMarkdown(
 export function writeAuditArtifacts(
   rootDir: string,
   report: FullAuditReport,
-  remediations: RemediationAction[]
-): { jsonPath: string; mdPath: string } {
+  proposals: RemediationProposal[]
+): {
+  jsonPath: string;
+  mdPath: string;
+  historyJsonPath: string;
+  historyMdPath: string;
+} {
   const outDir = path.join(rootDir, "audit-reports");
+  const historyDir = path.join(outDir, "history");
   fs.mkdirSync(outDir, { recursive: true });
+  fs.mkdirSync(historyDir, { recursive: true });
 
   const jsonPath = path.join(outDir, "latest-audit.json");
-  fs.writeFileSync(jsonPath, JSON.stringify({ report, remediations }, null, 2), "utf8");
-
   const mdPath = path.join(outDir, "latest-scorecard.md");
-  fs.writeFileSync(mdPath, formatScorecardMarkdown(report, remediations), "utf8");
+  const runId = `${report.timestamp}-${report.gitSha}`.replace(
+    /[^0-9A-Za-z-]/g,
+    "-"
+  );
+  const historyJsonPath = path.join(historyDir, `${runId}-audit.json`);
+  const historyMdPath = path.join(historyDir, `${runId}-scorecard.md`);
+  const jsonContent = JSON.stringify(
+    { report, remediationProposals: proposals },
+    null,
+    2
+  );
+  const markdownContent = formatScorecardMarkdown(report, proposals);
 
-  return { jsonPath, mdPath };
+  fs.writeFileSync(historyJsonPath, jsonContent, "utf8");
+  fs.writeFileSync(historyMdPath, markdownContent, "utf8");
+  fs.writeFileSync(jsonPath, jsonContent, "utf8");
+  fs.writeFileSync(mdPath, markdownContent, "utf8");
+
+  return { jsonPath, mdPath, historyJsonPath, historyMdPath };
 }

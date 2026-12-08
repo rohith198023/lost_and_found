@@ -22,7 +22,7 @@ export type Severity =
   | "LOW"
   | "INFORMATIONAL";
 
-export type AuditMode = "AUDIT_ONLY" | "AUDIT_AND_REMEDIATE";
+export type AuditMode = "AUDIT_ONLY" | "AUDIT_AND_PLAN";
 
 export interface RequirementCheck {
   id: string;

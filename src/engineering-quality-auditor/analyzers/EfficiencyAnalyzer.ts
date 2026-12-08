@@ -24,8 +24,8 @@ export class EfficiencyAnalyzer implements IParameterAnalyzer {
     checks.push({
       id: "EFF-01",
       title: "Database composite indexes defined on hot query paths",
-      status: indexCount >= 12 ? "PASS" : "PARTIAL",
-      evidence: `Found ${indexCount} @@index(...) definitions in prisma/schema.prisma.`,
+      status: indexCount >= 12 ? "PARTIAL" : "FAIL",
+      evidence: `Found ${indexCount} @@index(...) definitions; static count does not establish query-plan effectiveness.`,
       filePaths: ["prisma/schema.prisma"],
     });
 
@@ -40,8 +40,9 @@ export class EfficiencyAnalyzer implements IParameterAnalyzer {
     checks.push({
       id: "EFF-02",
       title: "Bounded candidate pre-filtering & paginated list endpoints",
-      status: hasBoundedCandidates && hasPaginationHelper ? "PASS" : "PARTIAL",
-      evidence: `matching pre-filter take:50=${hasBoundedCandidates}, pagination helper=${hasPaginationHelper}`,
+      status:
+        hasBoundedCandidates && hasPaginationHelper ? "PARTIAL" : "FAIL",
+      evidence: `Source indicators matching pre-filter take:50=${hasBoundedCandidates}, pagination helper=${hasPaginationHelper}; query performance was not measured.`,
       filePaths: [
         "src/server/modules/matching/matching.service.ts",
         "src/lib/utilities/pagination.ts",
@@ -54,8 +55,8 @@ export class EfficiencyAnalyzer implements IParameterAnalyzer {
     checks.push({
       id: "EFF-03",
       title: "AI embeddings persisted and reused rather than recomputed per match",
-      status: persistsEmbeddings ? "PASS" : "FAIL",
-      evidence: `embeddingJson column + parseEmbedding reuse=${persistsEmbeddings}`,
+      status: persistsEmbeddings ? "PARTIAL" : "FAIL",
+      evidence: `Schema and parser indicators for embedding reuse=${persistsEmbeddings}; reuse behavior was not measured.`,
     });
 
     // 4. External API timeouts (Gemini + Geoapify)
@@ -66,8 +67,8 @@ export class EfficiencyAnalyzer implements IParameterAnalyzer {
     checks.push({
       id: "EFF-04",
       title: "External AI & Geocoding API calls guarded by explicit timeouts",
-      status: hasGeminiTimeout && hasMapsTimeout ? "PASS" : "PARTIAL",
-      evidence: `geminiTimeout=${hasGeminiTimeout}, mapsTimeout=${hasMapsTimeout}`,
+      status: hasGeminiTimeout && hasMapsTimeout ? "PARTIAL" : "FAIL",
+      evidence: `Source timeout indicators: gemini=${hasGeminiTimeout}, maps=${hasMapsTimeout}; timeout behavior was not exercised here.`,
       filePaths: [
         "src/server/integrations/gemini-provider.ts",
         "src/server/integrations/maps-provider.ts",
@@ -80,8 +81,8 @@ export class EfficiencyAnalyzer implements IParameterAnalyzer {
     checks.push({
       id: "EFF-05",
       title: "Uploaded images resized and compressed server-side via Sharp",
-      status: hasResize ? "PASS" : "PARTIAL",
-      evidence: `Sharp resize+withoutEnlargement=${hasResize}`,
+      status: hasResize ? "PARTIAL" : "FAIL",
+      evidence: `Static Sharp resize indicator=${hasResize}; output dimensions and size were not measured.`,
       filePaths: ["src/server/integrations/storage-provider.ts"],
     });
 
@@ -98,18 +99,21 @@ export class EfficiencyAnalyzer implements IParameterAnalyzer {
     checks.push({
       id: "EFF-06",
       title: "Map implementations are dynamically imported without SSR",
-      status: lazyMaps ? "PASS" : "PARTIAL",
-      evidence: `Google Maps and Leaflet dynamic imports with ssr:false=${lazyMaps}`,
+      status: lazyMaps ? "PARTIAL" : "FAIL",
+      evidence: `Static dynamic-import indicators with ssr:false=${lazyMaps}; client bundle behavior was not measured.`,
     });
 
     // 7. Note on N+1 / sequential AI calls in matching loop
     const sequentialExplain = matchingSvc.includes("await geminiProvider.generateMatchExplanation");
+    const hasThresholdGuard =
+      matchingSvc.includes('computed.categoryTier === "STRONG"') &&
+      matchingSvc.includes('computed.categoryTier === "PROMISING"');
     checks.push({
       id: "EFF-07",
-      title: "AI explanation calls scoped only to above-threshold matches",
-      status: sequentialExplain ? "PASS" : "PARTIAL",
+      title: "AI explanations are guarded by match tier and use bounded concurrency",
+      status: sequentialExplain && hasThresholdGuard ? "PARTIAL" : "NOT_VERIFIED",
       evidence:
-        "generateMatchExplanation is only invoked after deterministic threshold filtering; however, multiple strong matches are explained sequentially.",
+        `Static tier-guard indicators=${hasThresholdGuard}; awaited explanation inside candidate loop=${sequentialExplain}; no load test was run.`,
     });
     if (sequentialExplain) {
       findings.push({

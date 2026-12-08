@@ -8,6 +8,31 @@ import type {
   RequirementCheck,
 } from "../types";
 
+function getContrastRatio(foreground: string, background: string): number | null {
+  const luminance = (color: string): number | null => {
+    if (!/^[\da-f]{6}$/i.test(color)) return null;
+    const channels = color.match(/.{2}/g);
+    if (!channels) return null;
+
+    const [red, green, blue] = channels.map((channel) => {
+      const value = Number.parseInt(channel, 16) / 255;
+      return value <= 0.04045
+        ? value / 12.92
+        : ((value + 0.055) / 1.055) ** 2.4;
+    });
+
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+  };
+
+  const foregroundLuminance = luminance(foreground);
+  const backgroundLuminance = luminance(background);
+  if (foregroundLuminance === null || backgroundLuminance === null) return null;
+
+  const lighter = Math.max(foregroundLuminance, backgroundLuminance);
+  const darker = Math.min(foregroundLuminance, backgroundLuminance);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
 export class AccessibilityAnalyzer implements IParameterAnalyzer {
   public readonly key = "accessibility" as const;
   public readonly displayName = "Accessibility (WCAG 2.2 AA)";
@@ -27,8 +52,8 @@ export class AccessibilityAnalyzer implements IParameterAnalyzer {
     checks.push({
       id: "A11Y-01",
       title: "Root layout provides lang, skip-to-content link, and main landmark",
-      status: hasLandmark ? "PASS" : "FAIL",
-      evidence: `lang="en" + #main-content + <main>: ${hasLandmark}`,
+      status: hasLandmark ? "PARTIAL" : "FAIL",
+      evidence: `Static source check for lang, skip link, and main landmark=${hasLandmark}; rendered keyboard behavior was not verified.`,
       filePaths: ["src/app/layout.tsx"],
     });
 
@@ -38,22 +63,35 @@ export class AccessibilityAnalyzer implements IParameterAnalyzer {
     checks.push({
       id: "A11Y-02",
       title: "Reusable Input component guarantees label-to-input association",
-      status: hasAutoId ? "PASS" : "FAIL",
-      evidence: `Input.tsx uses React.useId() fallback + htmlFor: ${hasAutoId}`,
+      status: hasAutoId ? "PARTIAL" : "FAIL",
+      evidence: `Static source check for useId and htmlFor association=${hasAutoId}; form behavior was not exercised.`,
       filePaths: ["src/components/ui/Input.tsx"],
     });
 
     // 3. Button color contrast
     const buttonComp = readRepoFile(ctx.rootDir, "src/components/ui/Button.tsx");
+    const primaryColor = buttonComp.match(
+      /primary:\s*"bg-\[#([\da-f]{6})\]\s+text-white/i
+    )?.[1];
+    const primaryContrast = primaryColor
+      ? getContrastRatio("ffffff", primaryColor)
+      : null;
     const hasAccessiblePrimary =
-      !buttonComp.includes("bg-[#7167f0]") && buttonComp.includes("bg-[#5b4ee6]");
+      primaryContrast !== null && primaryContrast >= 4.5;
     checks.push({
       id: "A11Y-03",
-      title: "Primary button foreground/background meets WCAG 2.2 AA 4.5:1 contrast",
-      status: hasAccessiblePrimary ? "PASS" : "FAIL",
+      title: "Declared primary button colors meet WCAG AA text contrast",
+      status:
+        primaryContrast === null
+          ? "NOT_VERIFIED"
+          : hasAccessiblePrimary
+            ? "PARTIAL"
+            : "FAIL",
       evidence: hasAccessiblePrimary
-        ? "Primary button uses #5b4ee6 on #ffffff (5.71:1 contrast ratio)."
-        : "Button.tsx still uses low-contrast #7167f0.",
+        ? `Static primary classes use #${primaryColor} with white text (${primaryContrast.toFixed(2)}:1); runtime overrides and other variants were not measured.`
+        : primaryContrast === null
+          ? "Could not identify a literal primary button foreground/background color pair."
+          : `Declared primary color contrast is ${primaryContrast.toFixed(2)}:1, below 4.5:1.`,
       filePaths: ["src/components/ui/Button.tsx"],
     });
 
@@ -61,15 +99,15 @@ export class AccessibilityAnalyzer implements IParameterAnalyzer {
     const globalsCss = readRepoFile(ctx.rootDir, "src/app/globals.css");
     const motionReveal = readRepoFile(ctx.rootDir, "src/components/ui/MotionReveal.tsx");
     const hasReducedMotion =
-      globalsCss.includes("prefers-reduced-motion") ||
+      globalsCss.includes("prefers-reduced-motion: reduce") &&
       motionReveal.includes("useReducedMotion");
     checks.push({
       id: "A11Y-04",
       title: "Respects prefers-reduced-motion for animations",
-      status: hasReducedMotion ? "PASS" : "PARTIAL",
+      status: hasReducedMotion ? "PARTIAL" : "FAIL",
       evidence: hasReducedMotion
-        ? "Reduced motion preference handled."
-        : "No explicit prefers-reduced-motion media query or useReducedMotion hook found.",
+        ? "Reduced-motion CSS and MotionReveal hook are present; runtime behavior was not exercised."
+        : "Expected both a reduce media query and MotionReveal reduced-motion handling.",
       filePaths: ["src/app/globals.css", "src/components/ui/MotionReveal.tsx"],
     });
     if (!hasReducedMotion) {
@@ -97,9 +135,9 @@ export class AccessibilityAnalyzer implements IParameterAnalyzer {
     checks.push({
       id: "A11Y-05",
       title: "Automated WCAG 2.2 AA scans integrated into Playwright E2E suite",
-      status: hasAxeScans ? "PASS" : "FAIL",
+      status: hasAxeScans ? "PARTIAL" : "FAIL",
       evidence: hasAxeScans
-        ? "AxeBuilder with wcag2a/wcag2aa/wcag22aa tags covers public and auth routes."
+        ? "AxeBuilder test calls are present; the scans were not run by this audit."
         : "Missing AxeBuilder WCAG 2.2 AA scans.",
       filePaths: ["tests/e2e/app.spec.ts", "tests/e2e/full-audit.spec.ts"],
     });
@@ -112,9 +150,9 @@ export class AccessibilityAnalyzer implements IParameterAnalyzer {
     checks.push({
       id: "A11Y-06",
       title: "Authenticated dashboard & workflow pages scanned for WCAG 2.2 AA",
-      status: hasAuthenticatedAxeScans ? "PASS" : "PARTIAL",
+      status: hasAuthenticatedAxeScans ? "NOT_VERIFIED" : "PARTIAL",
       evidence: hasAuthenticatedAxeScans
-        ? "Authenticated dashboard, profile, and report routes use the AxeBuilder helper."
+        ? "Static test-source references exist for dashboard, profile, and report routes; authenticated axe scans were not run by this audit."
         : "Authenticated route axe coverage is incomplete.",
     });
 

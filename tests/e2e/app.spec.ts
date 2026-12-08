@@ -47,6 +47,26 @@ test.describe("Lost & Found Detective E2E & Accessibility", () => {
     expect(hasOverflow).toBe(false);
   });
 
+  test("Reduced-motion preference suppresses reveal and scanning animations", async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/");
+
+    const heading = page.getByRole("heading", {
+      name: /Lost Something\? Let AI Find It\./i,
+    });
+    await expect(heading).toBeVisible();
+    const revealStyles = await heading.evaluate((element) => {
+      const wrapper = element.parentElement;
+      if (!wrapper) return null;
+      const styles = getComputedStyle(wrapper);
+      return { opacity: styles.opacity, transform: styles.transform };
+    });
+    expect(revealStyles).toEqual({ opacity: "1", transform: "none" });
+    await expect(page.locator(".scan-beam")).toHaveCSS("animation-name", "none");
+  });
+
   test("Explore page loads, filters work, and passes WCAG 2.2 AA scan", async ({ page }) => {
     await page.goto("/explore");
     await expect(
